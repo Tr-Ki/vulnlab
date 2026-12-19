@@ -1,0 +1,6 @@
+{
+  "name": "VulnLab — OWASP Input Validation & Security Config Lab",
+  "description": "Educational Node.js/Express application comparing baseline and hardened security configurations across 11 OWASP Top 10 routes with automated Jest + Supertest verification and HTML reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

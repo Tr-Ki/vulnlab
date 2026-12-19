@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.git/
+.env
+.env.*
+results*.json
+report-*.html
+.playwright-cli/
+coverage/
+*.log
+README.md
+docs/
+tests/
