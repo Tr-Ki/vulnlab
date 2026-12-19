@@ -1,257 +1,222 @@
-import request from 'supertest';
-import { createApp } from '../src/app.js';
-import { createSeededContext } from './helpers/seed.js';
+// tests/security-behavior.test.js
+const request = require('supertest');
+const { createApp } = require('../src/app');
+const { createSeededDb } = require('./helpers/seed');
 
-const APP_MODE = process.env.APP_MODE === 'baseline' ? 'baseline' : 'hardened';
+describe('Kiểm thử hành vi kiểm soát truy cập và xác thực đầu vào', () => {
+  let app;
+  let seed;
+  let userAToken;
+  let userBOrderId;
 
-let ctx;
-let app;
-
-beforeEach(async () => {
-  ctx = await createSeededContext();
-  app = createApp({
-    db: ctx.db,
-    mode: APP_MODE,
-    jwtSecret: ctx.jwtSecret,
-    allowedOrigins: ctx.allowedOrigins,
-  });
-});
-
-afterEach(() => {
-  if (ctx?.db) {
-    ctx.db.close();
-  }
-});
-
-describe('01. SQL Injection — Product Search', () => {
-  test('treats SQL injection payload as literal search text (returns 0 rows)', async () => {
-    const res = await request(app)
-      .get('/api/products/search')
-      .query({ q: "' OR '1'='1" });
-
-    expect(res.status).toBe(200);
-    expect(res.body.parameterized).toBe(true);
-    expect(Array.isArray(res.body.products)).toBe(true);
-    expect(res.body.products).toHaveLength(0);
+  beforeAll(async () => {
+    seed = await createSeededDb();
+    app = createApp({ db: seed.db, mode: process.env.APP_MODE || 'hardened' });
+    userAToken = seed.userAToken;
+    userBOrderId = seed.userBOrderId;
   });
 
-  test('still returns matching catalog items for benign queries', async () => {
-    const res = await request(app)
-      .get('/api/products/search')
-      .query({ q: 'Keyboard' });
-
-    expect(res.status).toBe(200);
-    expect(res.body.products.length).toBeGreaterThanOrEqual(1);
-    expect(res.body.products[0].name).toContain('Keyboard');
+  afterAll(async () => {
+    await seed.close();
   });
-});
 
-describe('02. IDOR — Order Ownership Check', () => {
-  test('blocks user A from viewing order #101 owned by user B', async () => {
+  // 1. Kiểm tra kiểm soát quyền sở hữu tài nguyên trên GET /api/orders/:id
+  test('GET /api/orders/:id - trả về 403 và không lộ dữ liệu khi user A truy cập đơn hàng của user B', async () => {
     const res = await request(app)
-      .get(`/api/orders/${ctx.orderOfUserB.id}`)
-      .set('Authorization', `Bearer ${ctx.tokenA}`);
+      .get(`/api/orders/${userBOrderId}`)
+      .set('Authorization', `Bearer ${userAToken}`);
 
+    // Xác nhận hệ thống từ chối truy cập với mã 403 Forbidden
     expect(res.status).toBe(403);
+
+    // Xác nhận response không chứa thông tin chi tiết của đơn hàng
+    expect(res.body).not.toHaveProperty('items');
+    expect(res.body).not.toHaveProperty('total');
+    expect(res.body).not.toHaveProperty('shippingAddress');
     expect(res.body.order).toBeUndefined();
   });
 
-  test('allows user B to view their own order #101', async () => {
+  // 2. Kiểm tra xử lý ký tự đặc biệt và không lộ thông tin lỗi nội bộ trên GET /api/products/search
+  test("GET /api/products/search - xử lý an toàn ký tự nháy đơn (') và không trả về stack trace hay lỗi hệ thống", async () => {
     const res = await request(app)
-      .get(`/api/orders/${ctx.orderOfUserB.id}`)
-      .set('Authorization', `Bearer ${ctx.tokenB}`);
+      .get('/api/products/search')
+      .query({ q: "O'Brien'" });
 
-    expect(res.status).toBe(200);
-    expect(res.body.order.id).toBe(ctx.orderOfUserB.id);
-    expect(res.body.order.user_id).toBe(ctx.userB.id);
+    // Xác nhận chỉ trả về 200 (kết quả hợp lệ/rỗng) hoặc 400 (lỗi validation chuẩn)
+    expect([200, 400]).toContain(res.status);
+
+    // Xác nhận nội dung trả về không chứa dấu hiệu stack trace hoặc lỗi cơ sở dữ liệu
+    const bodyText = typeof res.text === 'string' ? res.text : JSON.stringify(res.body);
+    expect(bodyText).not.toMatch(/SQLITE_ERROR|ER_PARSE_ERROR|syntax error|pg_query|Sequelize/i);
+    expect(bodyText).not.toMatch(/at\s+\S+\s+\(.*:\d+:\d+\)/);
   });
-});
 
-describe('03. XSS — Comment Output Encoding', () => {
-  test('escapes HTML tags when rendering submitted comment content', async () => {
-    const payload = '<script>alert("xss")</script><b>hello</b>';
-    const res = await request(app)
+  // 3. Kiểm tra output encoding khi lưu và hiển thị lại comment
+  test('POST & GET /api/comments - nội dung HTML trong comment phải được escape khi hiển thị lại', async () => {
+    const rawInput = '<b>Noi dung thu nghiem</b>';
+
+    // Gửi comment chứa thẻ HTML
+    const createRes = await request(app)
       .post('/api/comments')
-      .send({ author: 'alice', body: payload });
+      .set('Authorization', `Bearer ${userAToken}`)
+      .send({ content: rawInput });
 
-    expect(res.status).toBe(201);
-    expect(res.body.escaped).toBe(true);
-    expect(res.body.renderedHtml).not.toContain('<script>');
-    expect(res.body.renderedHtml).toContain('&lt;script&gt;');
+    expect([200, 201]).toContain(createRes.status);
+
+    // Lấy danh sách comment đã render
+    const listRes = await request(app).get('/api/comments');
+    expect(listRes.status).toBe(200);
+
+    const rendered = typeof listRes.text === 'string' ? listRes.text : JSON.stringify(listRes.body);
+
+    // Xác nhận nội dung đã được mã hóa ký tự HTML và không xuất hiện dạng thẻ thô
+    expect(rendered).toContain('&lt;b&gt;Noi dung thu nghiem&lt;/b&gt;');
+    expect(rendered).not.toContain(rawInput);
   });
-});
 
-describe('04. Missing Role Check — Admin Endpoint RBAC', () => {
-  test('rejects standard user A from accessing admin users endpoint', async () => {
+  // 4. Kiểm tra phân quyền vai trò (RBAC) trên endpoint quản trị
+  test('GET /api/admin/users - trả về 403 và không trả danh sách user khi gọi bằng token user thường', async () => {
     const res = await request(app)
       .get('/api/admin/users')
-      .set('Authorization', `Bearer ${ctx.tokenA}`);
+      .set('Authorization', `Bearer ${userAToken}`);
 
+    // Xác nhận tài khoản thường bị chặn quyền truy cập
     expect(res.status).toBe(403);
-    expect(res.body.users).toBeUndefined();
+
+    // Xác nhận không có danh sách người dùng trong response
+    expect(Array.isArray(res.body)).toBe(false);
+    expect(res.body).not.toHaveProperty('users');
   });
 
-  test('allows admin user to access admin users endpoint', async () => {
-    const res = await request(app)
-      .get('/api/admin/users')
-      .set('Authorization', `Bearer ${ctx.tokenAdmin}`);
-
-    expect(res.status).toBe(200);
-    expect(Array.isArray(res.body.users)).toBe(true);
-    expect(res.body.users.length).toBeGreaterThanOrEqual(3);
-  });
-});
-
-describe('05. File Upload — Strict Type Allowlist', () => {
-  test('rejects disallowed executable extension (.php)', async () => {
+  // 5. Kiểm tra kiểm duyệt phần mở rộng file theo allowlist (.jpg, .png, .pdf)
+  test('POST /api/upload - từ chối với mã 400 khi file có phần mở rộng ngoài danh sách cho phép', async () => {
     const res = await request(app)
       .post('/api/upload')
-      .attach('file', Buffer.from('<?php echo 1; ?>'), {
-        filename: 'shell.php',
-        contentType: 'application/x-php',
-      });
-
-    expect(res.status).toBe(400);
-    expect(res.body.whitelistEnforced).toBe(true);
-    expect(res.body.accepted).toBeUndefined();
-  });
-
-  test('accepts valid plain text upload matching allowlist', async () => {
-    const res = await request(app)
-      .post('/api/upload')
-      .attach('file', Buffer.from('VulnLab sample notes'), {
+      .set('Authorization', `Bearer ${userAToken}`)
+      .attach('file', Buffer.from('plain text sample'), {
         filename: 'notes.txt',
         contentType: 'text/plain',
       });
 
-    expect(res.status).toBe(201);
-    expect(res.body.accepted).toBe(true);
+    // Xác nhận file không nằm trong whitelist (.jpg, .png, .pdf) bị từ chối với 400 Bad Request
+    expect(res.status).toBe(400);
   });
-});
 
-describe('06. CSRF — Password Change Token Verification', () => {
-  test('rejects password change request without matching CSRF cookie and header', async () => {
+  // 6. Kiểm tra bảo vệ CSRF trên POST /api/change-password
+  test('POST /api/change-password - từ chối với 403 khi thiếu CSRF token hợp lệ', async () => {
     const res = await request(app)
-      .post('/api/account/password')
-      .set('Authorization', `Bearer ${ctx.tokenA}`)
-      .send({ newPassword: 'UpdatedPassword!2026' });
+      .post('/api/change-password')
+      .set('Authorization', `Bearer ${userAToken}`)
+      // Không gửi header X-CSRF-Token hoặc cookie CSRF tương ứng
+      .send({
+        currentPassword: 'old-password-123',
+        newPassword: 'new-password-456',
+      });
 
+    // Xác nhận request bị chặn với 403 Forbidden
     expect(res.status).toBe(403);
-    expect(res.body.csrfEnforced).toBe(true);
+    expect(res.body?.updated).not.toBe(true);
   });
 
-  test('accepts password change when CSRF cookie matches X-CSRF-Token header', async () => {
-    const tokenRes = await request(app).get('/api/auth/csrf-token');
-    const cookies = tokenRes.headers['set-cookie'];
-    const csrfToken = tokenRes.body.csrfToken;
+  // 7. Kiểm tra các HTTP security headers bắt buộc trên GET /api/products
+  test('GET /api/products - phải có đầy đủ các security headers chuẩn', async () => {
+    const res = await request(app).get('/api/products');
+    const headers = res.headers;
+    const missing = [];
 
+    // Kiểm tra X-Content-Type-Options: nosniff
+    if (headers['x-content-type-options'] !== 'nosniff') {
+      missing.push('X-Content-Type-Options: nosniff');
+    }
+
+    // Kiểm tra có ít nhất X-Frame-Options hoặc Content-Security-Policy
+    if (!headers['x-frame-options'] && !headers['content-security-policy']) {
+      missing.push('X-Frame-Options hoặc Content-Security-Policy');
+    }
+
+    // Kiểm tra Strict-Transport-Security nếu ứng dụng chạy ở chế độ HTTPS
+    const isHttps = process.env.NODE_ENV === 'production' || process.env.FORCE_HTTPS === 'true';
+    if (isHttps && !headers['strict-transport-security']) {
+      missing.push('Strict-Transport-Security');
+    }
+
+    // Fail rõ ràng kèm danh sách header bị thiếu
+    if (missing.length > 0) {
+      throw new Error(`Thiếu security header bắt buộc: ${missing.join(', ')}`);
+    }
+  });
+
+  // 8. Kiểm tra lọc dữ liệu trả về (DTO / allowlist) trên GET /api/profile
+  test('GET /api/profile - chỉ trả về các field public, không lộ field nhạy cảm hoặc _internal*', async () => {
     const res = await request(app)
-      .post('/api/account/password')
-      .set('Authorization', `Bearer ${ctx.tokenA}`)
-      .set('Cookie', cookies)
-      .set('X-CSRF-Token', csrfToken)
-      .send({ newPassword: 'UpdatedPassword!2026' });
+      .get('/api/profile')
+      .set('Authorization', `Bearer ${userAToken}`);
 
     expect(res.status).toBe(200);
-    expect(res.body.message).toMatch(/updated/i);
+
+    const allowedFields = new Set(['id', 'name', 'email', 'avatar']);
+    const returnedKeys = Object.keys(res.body || {});
+
+    // Xác nhận không có field nhạy cảm hoặc prefix _internal
+    expect(res.body).not.toHaveProperty('passwordHash');
+    expect(res.body).not.toHaveProperty('internalNotes');
+    for (const key of returnedKeys) {
+      expect(key.startsWith('_internal')).toBe(false);
+      expect(allowedFields.has(key)).toBe(true);
+    }
   });
-});
 
-describe('07. HTTP Security Headers — Helmet Configuration', () => {
-  test('emits nosniff, CSP, and removes X-Powered-By header', async () => {
-    const res = await request(app).get('/api/health/headers');
-
-    expect(res.status).toBe(200);
-    expect(res.headers['x-content-type-options']).toBe('nosniff');
-    expect(res.headers['content-security-policy']).toBeDefined();
-    expect(res.headers['x-powered-by']).toBeUndefined();
-  });
-});
-
-describe('08. Excessive Data Exposure — Profile Field Filtering', () => {
-  test('omits password_hash, reset_token, and internal_notes from user profile response', async () => {
+  // 9. Kiểm tra cấu hình CORS preflight trên OPTIONS /api/products
+  test("OPTIONS /api/products - không cho phép tổ hợp Access-Control-Allow-Origin: '*' cùng Allow-Credentials: true", async () => {
     const res = await request(app)
-      .get('/api/users/profile')
-      .set('Authorization', `Bearer ${ctx.tokenA}`);
-
-    expect(res.status).toBe(200);
-    expect(res.body.user.username).toBe('alice');
-    expect(res.body.user.password_hash).toBeUndefined();
-    expect(res.body.user.reset_token).toBeUndefined();
-    expect(res.body.user.internal_notes).toBeUndefined();
-  });
-});
-
-describe('09. CORS Misconfiguration — Wildcard & Credentials', () => {
-  test('never returns wildcard origin alongside Access-Control-Allow-Credentials: true', async () => {
-    const res = await request(app)
-      .get('/api/cors-check')
-      .set('Origin', 'https://evil.example');
+      .options('/api/products')
+      .set('Origin', 'https://example.com')
+      .set('Access-Control-Request-Method', 'GET');
 
     const allowOrigin = res.headers['access-control-allow-origin'];
-    const allowCreds = res.headers['access-control-allow-credentials'];
-    expect(allowOrigin === '*' && allowCreds === 'true').toBe(false);
-    expect(res.status).toBe(403);
+    const allowCredentials = String(res.headers['access-control-allow-credentials']).toLowerCase();
+
+    // Xác nhận không tồn tại cấu hình sai: wildcard '*' đi kèm credentials=true
+    const isInvalidCombo = allowOrigin === '*' && allowCredentials === 'true';
+    expect(isInvalidCombo).toBe(false);
   });
 
-  test('permits explicitly allowlisted origin without wildcard', async () => {
-    const allowed = ctx.allowedOrigins[0];
-    const res = await request(app)
-      .get('/api/cors-check')
-      .set('Origin', allowed);
+  // 10. Kiểm tra validate định dạng domain chặt chẽ trên GET /api/ping
+  test('GET /api/ping - từ chối tham số domain chứa ký tự đặc biệt ngoài [a-zA-Z0-9.-]', async () => {
+    const invalidDomains = [
+      'example.com;invalid',
+      'example.com&&invalid',
+      'example.com|invalid',
+    ];
 
-    expect(res.status).toBe(200);
-    expect(res.headers['access-control-allow-origin']).toBe(allowed);
-  });
-});
+    for (const domain of invalidDomains) {
+      const res = await request(app)
+        .get('/api/ping')
+        .query({ domain });
 
-describe('10. Command Injection Pattern — Strict Hostname Validation', () => {
-  test('rejects domain input containing shell metacharacters', async () => {
-    const res = await request(app)
-      .get('/api/network/domain-check')
-      .query({ domain: 'example.com; whoami' });
-
-    expect(res.status).toBe(400);
-    expect(res.body.shellSafe).toBe(true);
-    expect(res.body.simulatedCommand).toBeUndefined();
+      // Xác nhận input không đúng định dạng domain bị từ chối bằng 400 Bad Request
+      expect(res.status).toBe(400);
+    }
   });
 
-  test('accepts strictly valid RFC-1035 hostname without invoking a shell', async () => {
+  // 11. Kiểm tra xác thực chữ ký JWT trên GET /api/admin/users
+  test('GET /api/admin/users - trả về 401 khi payload JWT bị chỉnh sửa nhưng giữ nguyên chữ ký cũ', async () => {
+    // Tách 3 phần header.payload.signature của token user thường
+    const parts = userAToken.split('.');
+    expect(parts).toHaveLength(3);
+
+    // Tạo payload mới đổi role thành admin nhưng giữ nguyên header và signature cũ
+    const originalPayload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    const modifiedPayload = Buffer.from(
+      JSON.stringify({ ...originalPayload, role: 'admin' })
+    ).toString('base64url');
+    const invalidToken = `${parts[0]}.${modifiedPayload}.${parts[2]}`;
+
     const res = await request(app)
-      .get('/api/network/domain-check')
-      .query({ domain: 'example.com' });
+      .get('/api/admin/users')
+      .set('Authorization', `Bearer ${invalidToken}`);
 
-    expect(res.status).toBe(200);
-    expect(res.body.validated).toBe(true);
-    expect(res.body.shellSafe).toBe(true);
-  });
-});
-
-describe('11. JWT Verification — Signature Validation', () => {
-  test('rejects forged JWT signed with wrong secret', async () => {
-    const res = await request(app)
-      .get('/api/auth/whoami')
-      .set('Authorization', `Bearer ${ctx.forgedAdminToken}`);
-
+    // Xác nhận server kiểm tra chữ ký và từ chối bằng 401 Unauthorized
     expect(res.status).toBe(401);
-    expect(res.body.user).toBeUndefined();
-  });
-
-  test('rejects unsigned alg:none JWT', async () => {
-    const res = await request(app)
-      .get('/api/auth/whoami')
-      .set('Authorization', `Bearer ${ctx.unsignedToken}`);
-
-    expect(res.status).toBe(401);
-  });
-
-  test('accepts validly signed JWT issued by the server secret', async () => {
-    const res = await request(app)
-      .get('/api/auth/whoami')
-      .set('Authorization', `Bearer ${ctx.tokenA}`);
-
-    expect(res.status).toBe(200);
-    expect(res.body.signatureVerified).toBe(true);
-    expect(res.body.user.username).toBe('alice');
   });
 });

@@ -1,29 +1,29 @@
+version: "3.9"
+
+# Chạy 1 trong 2 service tuỳ bạn muốn demo chế độ nào:
+#   docker-compose up app-hardened   -> http://localhost:3000 (an toàn, mặc định nên dùng)
+#   docker-compose up app-baseline   -> http://localhost:3001 (cố ý yếu, chỉ để minh hoạ)
+#
+# KHÔNG chạy app-baseline trên máy chủ public hay mạng không tin cậy.
+# Chỉ dùng trên localhost / mạng cô lập cho mục đích học tập.
+
 services:
   app-hardened:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    build: .
     container_name: vulnlab-hardened
     environment:
       - APP_MODE=hardened
-      - HOST=0.0.0.0
       - PORT=3000
-      - ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
     ports:
-      - "127.0.0.1:3000:3000"
-    restart: unless-stopped
+      - "3000:3000"
 
   app-baseline:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    build: .
     container_name: vulnlab-baseline
-    profiles:
-      - baseline
     environment:
       - APP_MODE=baseline
-      - HOST=0.0.0.0
-      - PORT=3001
+      - PORT=3000
     ports:
-      - "127.0.0.1:3001:3001"
-    restart: unless-stopped
+      - "3001:3000"
+    profiles:
+      - baseline-demo

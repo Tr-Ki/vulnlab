@@ -1,0 +1,38 @@
+{
+  "name": "vulnlab",
+  "version": "1.0.0",
+  "description": "Educational security-testing demo: an intentionally weak Express app (baseline mode) paired with a hardened mode and an automated Jest-based regression suite, used to illustrate common OWASP Top 10 configuration issues and their fixes.",
+  "main": "src/app.js",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "start:baseline": "cross-env APP_MODE=baseline node src/server.js",
+    "start:hardened": "cross-env APP_MODE=hardened node src/server.js",
+    "test": "jest",
+    "test:baseline": "cross-env APP_MODE=baseline jest --json --outputFile=results-baseline.json",
+    "test:hardened": "cross-env APP_MODE=hardened jest --json --outputFile=results-hardened.json",
+    "report:baseline": "node scripts/generate-report.js results-baseline.json report-baseline.html",
+    "report:hardened": "node scripts/generate-report.js results-hardened.json report-hardened.html",
+    "demo:baseline": "npm run test:baseline && npm run report:baseline",
+    "demo:hardened": "npm run test:hardened && npm run report:hardened",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "sqlite3": "^5.1.7"
+  },
+  "devDependencies": {
+    "cross-env": "^7.0.3",
+    "eslint": "^8.57.0",
+    "jest": "^29.7.0",
+    "supertest": "^6.3.4"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

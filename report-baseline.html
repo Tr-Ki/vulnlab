@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VulnLab Report — BASELINE</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --pass-bg: #dcfce7;
+      --pass-ink: #166534;
+      --fail-bg: #fee2e2;
+      --fail-ink: #991b1b;
+      --warn-bg: #fef3c7;
+      --warn-ink: #92400e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 32px 20px 56px;
+    }
+    header.page-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.75rem;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.925rem;
+    }
+    .mode-label {
+      display: inline-block;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .mode-hardened { background: var(--pass-bg); color: var(--pass-ink); }
+    .mode-baseline { background: var(--warn-bg); color: var(--warn-ink); }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 14px;
+      margin: 24px 0 32px;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+    .stat-label {
+      color: var(--muted);
+      font-size: 0.82rem;
+      margin-bottom: 4px;
+    }
+    .stat-value {
+      font-size: 1.65rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-pass { color: var(--pass-ink); }
+    .stat-fail { color: var(--fail-ink); }
+    .group-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 18px;
+      overflow: hidden;
+    }
+    .group-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      background: #f8fafc;
+    }
+    .group-header h2 {
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 600;
+    }
+    .group-meta {
+      font-size: 0.82rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .meta-pass { color: var(--pass-ink); font-weight: 600; }
+    .meta-fail { color: var(--fail-ink); font-weight: 600; }
+    .sep { margin: 0 6px; color: var(--muted); }
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+    th, td {
+      padding: 11px 18px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    th {
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-weight: 600;
+      background: #fcfdff;
+    }
+    .col-status { width: 96px; }
+    .col-duration {
+      width: 100px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 5px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+    .badge-pass { background: var(--pass-bg); color: var(--pass-ink); }
+    .badge-fail { background: var(--fail-bg); color: var(--fail-ink); }
+    .test-title { font-weight: 500; }
+    .failure-detail {
+      margin: 8px 0 0;
+      padding: 10px 12px;
+      background: #fff5f5;
+      border: 1px solid #fecaca;
+      border-radius: 6px;
+      color: #7f1d1d;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+      white-space: pre-wrap;
+      overflow-x: auto;
+    }
+    .muted { color: var(--muted); }
+    footer {
+      margin-top: 28px;
+      color: var(--muted);
+      font-size: 0.82rem;
+      text-align: center;
+    }
+    @media (max-width: 640px) {
+      .container { padding: 20px 14px 40px; }
+      th, td { padding: 10px 12px; }
+      .col-duration { width: 74px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="page-header">
+      <div>
+        <h1>VulnLab Security Verification Report</h1>
+        <p class="subtitle">Generated 2026-12-19 03:30:32 UTC · Jest + Supertest in-memory verification</p>
+      </div>
+      <span class="mode-label mode-baseline">APP_MODE=BASELINE</span>
+    </header>
+
+    <section class="summary-grid" aria-label="Test Summary">
+      <div class="stat-card">
+        <div class="stat-label">Total Assertions</div>
+        <div class="stat-value">20</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Passed</div>
+        <div class="stat-value stat-pass">5</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Failed</div>
+        <div class="stat-value stat-fail">15</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Pass Rate</div>
+        <div class="stat-value">25%</div>
+      </div>
+    </section>
+
+    <main>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>01. SQL Injection — Product Search</h2>
+            <div class="group-meta">
+              <span class="meta-pass">1 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">1 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">treats SQL injection payload as literal search text (returns 0 rows)</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: true
+Received: false
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:33:36)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">279 ms</td>
+            </tr>
+          
+            <tr>
+              <td class="col-status"><span class="badge badge-pass">PASS</span></td>
+              <td class="col-test">
+                <div class="test-title">still returns matching catalog items for benign queries</div>
+                
+              </td>
+              <td class="col-duration">150 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>02. IDOR — Order Ownership Check</h2>
+            <div class="group-meta">
+              <span class="meta-pass">1 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">1 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">blocks user A from viewing order #101 owned by user B</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 403
+Received: 200
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:55:24)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">168 ms</td>
+            </tr>
+          
+            <tr>
+              <td class="col-status"><span class="badge badge-pass">PASS</span></td>
+              <td class="col-test">
+                <div class="test-title">allows user B to view their own order #101</div>
+                
+              </td>
+              <td class="col-duration">151 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>03. XSS — Comment Output Encoding</h2>
+            <div class="group-meta">
+              <span class="meta-pass">0 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">1 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">escapes HTML tags when rendering submitted comment content</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: true
+Received: false
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:78:30)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">154 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>04. Missing Role Check — Admin Endpoint RBAC</h2>
+            <div class="group-meta">
+              <span class="meta-pass">1 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">1 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">rejects standard user A from accessing admin users endpoint</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 403
+Received: 200
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:90:24)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">140 ms</td>
+            </tr>
+          
+            <tr>
+              <td class="col-status"><span class="badge badge-pass">PASS</span></td>
+              <td class="col-test">
+                <div class="test-title">allows admin user to access admin users endpoint</div>
+                
+              </td>
+              <td class="col-duration">138 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>05. File Upload — Strict Type Allowlist</h2>
+            <div class="group-meta">
+              <span class="meta-pass">1 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">1 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">rejects disallowed executable extension (.php)</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 400
+Received: 201
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:114:24)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">146 ms</td>
+            </tr>
+          
+            <tr>
+              <td class="col-status"><span class="badge badge-pass">PASS</span></td>
+              <td class="col-test">
+                <div class="test-title">accepts valid plain text upload matching allowlist</div>
+                
+              </td>
+              <td class="col-duration">142 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>06. CSRF — Password Change Token Verification</h2>
+            <div class="group-meta">
+              <span class="meta-pass">1 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">1 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">rejects password change request without matching CSRF cookie and header</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 403
+Received: 200
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:139:24)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">187 ms</td>
+            </tr>
+          
+            <tr>
+              <td class="col-status"><span class="badge badge-pass">PASS</span></td>
+              <td class="col-test">
+                <div class="test-title">accepts password change when CSRF cookie matches X-CSRF-Token header</div>
+                
+              </td>
+              <td class="col-duration">201 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>07. HTTP Security Headers — Helmet Configuration</h2>
+            <div class="group-meta">
+              <span class="meta-pass">0 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">1 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">emits nosniff, CSP, and removes X-Powered-By header</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: &quot;nosniff&quot;
+Received: undefined
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:165:51)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">148 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>08. Excessive Data Exposure — Profile Field Filtering</h2>
+            <div class="group-meta">
+              <span class="meta-pass">0 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">1 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">omits password_hash, reset_token, and internal_notes from user profile response</div>
+                <pre class="failure-detail">Error: expect(received).toBeUndefined()
+
+Received: &quot;f5e4005d89bb00ff9bf407c72070cdaf:8dd57c0a7c3688d8f75ade025f8f6de158181f75bc1e4fe058bfd3392d71d19fcbab84f78b39347bc65e519f69864ac2db62f3af765038bf26eb6427e8b44805&quot;
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:179:41)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">149 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>09. CORS Misconfiguration — Wildcard &amp; Credentials</h2>
+            <div class="group-meta">
+              <span class="meta-pass">0 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">2 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">never returns wildcard origin alongside Access-Control-Allow-Credentials: true</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: false
+Received: true
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:193:58)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">136 ms</td>
+            </tr>
+          
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">permits explicitly allowlisted origin without wildcard</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: &quot;http://localhost:3000&quot;
+Received: &quot;*&quot;
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:204:56)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">139 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>10. Command Injection Pattern — Strict Hostname Validation</h2>
+            <div class="group-meta">
+              <span class="meta-pass">0 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">2 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">rejects domain input containing shell metacharacters</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 400
+Received: 200
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:214:24)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">145 ms</td>
+            </tr>
+          
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">accepts strictly valid RFC-1035 hostname without invoking a shell</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: true
+Received: false
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:225:32)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">140 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+        <section class="group-card">
+          <header class="group-header">
+            <h2>11. JWT Verification — Signature Validation</h2>
+            <div class="group-meta">
+              <span class="meta-pass">0 passed</span>
+              <span class="sep">·</span>
+              <span class="meta-fail">3 failed</span>
+            </div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-status">Status</th>
+                  <th>Assertion</th>
+                  <th class="col-duration">Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">rejects forged JWT signed with wrong secret</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 401
+Received: 200
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:236:24)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">137 ms</td>
+            </tr>
+          
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">rejects unsigned alg:none JWT</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: 401
+Received: 200
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:245:24)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">151 ms</td>
+            </tr>
+          
+            <tr>
+              <td class="col-status"><span class="badge badge-fail">FAIL</span></td>
+              <td class="col-test">
+                <div class="test-title">accepts validly signed JWT issued by the server secret</div>
+                <pre class="failure-detail">Error: expect(received).toBe(expected) // Object.is equality
+
+Expected: true
+Received: false
+    at Object.&lt;anonymous&gt; (/app/applet/tests/security-behavior.test.js:254:40)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)</pre>
+              </td>
+              <td class="col-duration">138 ms</td>
+            </tr>
+          
+              </tbody>
+            </table>
+          </div>
+        </section>
+      
+    </main>
+
+    <footer>
+      Educational OWASP Top 10 demonstration · Generated with zero external dependencies (0 skipped).
+    </footer>
+  </div>
+</body>
+</html>

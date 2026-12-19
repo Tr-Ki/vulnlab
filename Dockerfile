@@ -1,24 +1,20 @@
+# Dockerfile — vulnlab demo app
 FROM node:20-slim
 
 WORKDIR /app
 
-# Install runtime dependencies cleanly
-COPY package.json package-lock.json* ./
+# Cài dependencies trước để tận dụng layer cache
+COPY package*.json ./
 RUN npm install --omit=dev
 
-# Copy standalone VulnLab backend source
-COPY src/app.js src/server.js ./src/
-COPY src/db ./src/db
-COPY src/utils ./src/utils
-COPY src/data ./src/data
+# Copy toàn bộ source code
+COPY src/ ./src/
+COPY scripts/ ./scripts/
 
-# Run as non-root user
-USER node
-
-ENV NODE_ENV=production
-ENV HOST=0.0.0.0
-ENV PORT=3000
+# APP_MODE điều khiển baseline (cố ý yếu, giáo dục) hoặc hardened (đã fix).
+# Mặc định an toàn: hardened. Đổi khi chạy container nếu muốn demo baseline.
 ENV APP_MODE=hardened
+ENV PORT=3000
 
 EXPOSE 3000
 

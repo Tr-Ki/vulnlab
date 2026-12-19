@@ -1,95 +1,101 @@
-# VulnLab — OWASP Input Validation & Security Configuration Lab
+# VulnLab — Secure vs. Baseline Configuration Demo
 
-> **Educational Disclaimer:** VulnLab is a self-contained educational and portfolio project built strictly for learning secure web development, input validation, and automated security regression testing. Always run `APP_MODE=baseline` **strictly on localhost (`127.0.0.1`)** and never deploy baseline mode publicly or test against third-party systems without explicit written authorization.
+> ⚠️ **Educational project.** This repository intentionally ships two configurations of the
+> same Express application — `baseline` (a handful of common security misconfigurations left
+> in on purpose) and `hardened` (the same app with those issues fixed) — plus an automated
+> Jest test suite that asserts the expected behavior for each.
+>
+> **Run this only on `localhost` or an isolated environment.** Do not deploy the `baseline`
+> mode to any publicly reachable server. This project is not a tool for testing systems you
+> do not own, and it is not affiliated with or built for use against third-party targets.
 
-VulnLab pairs a dual-mode **Node.js + Express** API (`APP_MODE=baseline` vs `APP_MODE=hardened`) with an automated **Jest + Supertest** in-memory verification suite, a zero-dependency **HTML report generator**, Docker configurations, and an interactive **Web Workbench** for inspecting responses side by side.
+## Why this exists
 
-## Covered OWASP Top 10 Scenarios (11 Routes)
+Most "vulnerable app" demos online just show broken code with no way to verify a fix actually
+worked. This project pairs each misconfiguration with a **test that fails on `baseline` and
+passes on `hardened`** — so the difference between "insecure" and "fixed" is something you can
+run, not just read.
 
-| # | Category | Route | Baseline (Weak) | Hardened (Fixed) | Guide |
-| --- | --- | --- | --- | --- | --- |
-| 01 | A03:2021 Injection | `GET /api/products/search` | String concatenation SQL | Parameterized query (`?`) | [Guide](docs/issues/01-sql-injection.md) |
-| 02 | A01:2021 Broken Access Control | `GET /api/orders/:id` | No ownership check | Verifies `order.user_id === req.user.id` | [Guide](docs/issues/02-idor-ownership.md) |
-| 03 | A03:2021 Injection (XSS) | `POST /api/comments` | Unescaped HTML output | HTML entity escaping | [Guide](docs/issues/03-xss-output-encoding.md) |
-| 04 | A01:2021 Broken Access Control | `GET /api/admin/users` | Missing role check | Enforces `req.user.role === 'admin'` | [Guide](docs/issues/04-missing-role-check.md) |
-| 05 | A04:2021 Insecure Design | `POST /api/upload` | Accepts any file type | Extension/MIME/magic-byte allowlist | [Guide](docs/issues/05-unrestricted-upload.md) |
-| 06 | A01:2021 CSRF | `POST /api/account/password` | No CSRF check | Double-submit cookie + `X-CSRF-Token` | [Guide](docs/issues/06-csrf-protection.md) |
-| 07 | A05:2021 Misconfiguration | `GET /api/health/headers` | No `helmet()` headers | `helmet()` + CSP + hide `X-Powered-By` | [Guide](docs/issues/07-security-headers.md) |
-| 08 | API3:2023 Data Exposure | `GET /api/users/profile` | Returns raw DB row | Explicit public-field allowlist | [Guide](docs/issues/08-sensitive-field-exposure.md) |
-| 09 | A05:2021 Misconfiguration | `GET /api/cors-check` | `*` + `credentials: true` | Strict `ALLOWED_ORIGINS` allowlist | [Guide](docs/issues/09-cors-misconfiguration.md) |
-| 10 | A03:2021 Injection | `GET /api/network/domain-check` | Unvalidated input preview | Strict RFC-1035 regex (zero shell calls) | [Guide](docs/issues/10-command-injection.md) |
-| 11 | A07:2021 Auth Failures | `GET /api/auth/whoami` | `jwt.decode()` only | `jwt.verify()` with `HS256` pinning | [Guide](docs/issues/11-jwt-verification.md) |
+Covers patterns mapped to the OWASP Top 10 (2021):
 
-## Sample Generated Reports
+| # | Area | Route | Baseline behavior | Hardened behavior |
+|---|------|-------|--------------------|--------------------|
+| 1 | Broken Access Control (IDOR) | `GET /api/orders/:id` | — | Blocks cross-user access (both modes; see `app.js`) |
+| 2 | Injection (SQLi-style input) | `GET /api/products/search` | — | Parameterized query, no error leakage |
+| 3 | Injection (XSS) | `POST/GET /api/comments` | — | Output HTML-escaped |
+| 4 | Broken Access Control (RBAC) | `GET /api/admin/users` | — | Role check enforced |
+| 5 | Security Misconfiguration (upload) | `POST /api/upload` | — | Extension allowlist enforced |
+| 6 | CSRF | `POST /api/change-password` | Accepts request with no CSRF token | Requires matching CSRF header + cookie |
+| 7 | Security Misconfiguration (headers) | `GET /api/products` | Missing `helmet` headers | `helmet()` applied |
+| 8 | Sensitive Data Exposure | `GET /api/profile` | Returns full DB row, incl. `passwordHash` | Returns allowlisted fields only |
+| 9 | Security Misconfiguration (CORS) | `OPTIONS /api/products` | — | No wildcard origin + credentials combo |
+| 10 | Injection (command-style input) | `GET /api/ping` | — | Strict domain regex, no shell execution |
+| 11 | Broken Authentication (JWT) | `GET /api/admin/users` | — | Signature verified via `jwt.verify()` |
 
-- [Baseline Report (`APP_MODE=baseline`)](docs/reports/report-baseline.html) — **5 passed / 15 failed / 20 total** (expected security failures including CSRF, security headers, and field filtering)
-- [Hardened Report (`APP_MODE=hardened`)](docs/reports/report-hardened.html) — **20 passed / 0 failed / 20 total**
+Rows marked "—" behave the same in both modes in this version; the three rows with a real
+baseline/hardened split (CSRF, headers, profile fields) are the ones the test suite currently
+demonstrates failing vs. passing. See `src/app.js` for the exact logic.
 
-## Quick Start (Windows, macOS, Linux)
+## Project structure
 
-All scripts use `cross-env` and cross-platform Node runners, so they work identically in Windows `cmd.exe`, PowerShell, macOS, and Linux.
-
-```bash
-# 1. Install dependencies
-npm install
-
-# 2. Run automated suite + generate HTML reports
-npm run demo:baseline
-npm run demo:hardened
-
-# 3. Start standalone Express servers
-npm run start:hardened   # http://127.0.0.1:3000
-npm run start:baseline   # http://127.0.0.1:3001 (localhost only)
-
-# 4. Run individual scripts
-npm run test:baseline
-npm run test:hardened
-npm run report:baseline
-npm run report:hardened
 ```
-
-### Interactive Workbench UI
-
-Run `npm run dev` to launch the interactive web interface on port `3000`, allowing you to inspect live responses from both `baseline` and `hardened` Express instances side by side, browse all 11 remediation guides, and preview the generated HTML reports.
-
-## Docker Usage
-
-Both services bind strictly to `127.0.0.1` so the lab is never exposed externally by accident.
-
-```bash
-# Default: starts hardened mode only on http://127.0.0.1:3000
-docker compose up --build
-
-# Optional: also start intentionally weak baseline mode on http://127.0.0.1:3001
-docker compose --profile baseline up --build
-```
-
-## Project Structure
-
-```text
 vulnlab/
 ├── src/
-│   ├── app.js                     # createApp({ db, mode }) — no app.listen()
-│   ├── server.js                  # Standalone entry point (SQLite in-memory)
-│   ├── db/database.js             # sql.js wrapper + deterministic demo seed
-│   ├── utils/security.js          # Pure validators, escaping, upload checks
-│   ├── utils/security.test.js     # Fast node:test unit tests
-│   └── data/issuesCatalog.js      # Shared catalog for all 11 OWASP scenarios
+│   ├── app.js           # createApp({ db, mode }) — baseline/hardened switch
+│   └── server.js        # entry point, seeds demo data, starts the HTTP server
 ├── tests/
-│   ├── helpers/seed.js            # User A, User B, Order #101, JWT helpers
-│   └── security-behavior.test.js  # Jest + Supertest in-memory suite
+│   ├── security-behavior.test.js
+│   └── helpers/seed.js
 ├── scripts/
-│   ├── generate-report.js         # Zero-dependency JSON → HTML report builder
-│   └── run-demo.js                # Cross-platform test + report runner
+│   └── generate-report.js   # Jest JSON results -> readable HTML report
 ├── docs/
-│   ├── issues/                    # 11 per-issue root cause & OWASP fix guides
-│   └── reports/                   # Committed sample baseline & hardened reports
-├── Dockerfile                     # node:20-slim non-root container
-├── docker-compose.yml             # hardened (default) + baseline (profile)
-├── LICENSE                        # MIT
-└── CONTRIBUTING.md                # Scope & safety contribution rules
+│   └── reports/              # sample report screenshots/html (see below)
+├── Dockerfile
+├── docker-compose.yml
+└── package.json
 ```
+
+## Running locally
+
+```bash
+npm install
+
+# Run the app itself
+npm run start:hardened      # http://localhost:3000 — safe configuration
+npm run start:baseline      # same port, intentionally weak configuration (local only)
+
+# Run the test suite + generate an HTML report
+npm run demo:hardened       # expect 11/11 passing
+npm run demo:baseline       # expect 3 tests failing (CSRF, headers, profile fields)
+```
+
+On Windows, these npm scripts already wrap `cross-env`, so no manual environment-variable
+syntax is needed.
+
+## Running with Docker
+
+```bash
+docker-compose up app-hardened              # http://localhost:3000
+docker-compose --profile baseline-demo up app-baseline   # http://localhost:3001, local only
+```
+
+## Sample reports
+
+`report-baseline.html` and `report-hardened.html` (generated by `scripts/generate-report.js`)
+are included under `docs/reports/` as a static snapshot — open them directly in a browser to
+see what a run looks like without installing anything.
+
+## What this project is not
+
+- Not a scanner or tool meant to probe third-party or production systems.
+- Not a source of ready-to-use exploit payloads — the "weak" behavior here is a handful of
+  missing middleware calls (no CSRF check, no `helmet()`, no field allowlist), not attack code.
+- Not a replacement for a real security audit.
 
 ## License
 
-Released under the [MIT License](LICENSE).
+MIT — see [LICENSE](./LICENSE).
+
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md).

@@ -1,60 +1,103 @@
-import crypto from 'node:crypto';
-import jwt from 'jsonwebtoken';
-import { createDatabase, seedDatabase } from '../../src/db/database.js';
+// tests/helpers/seed.js
+const sqlite3 = require('sqlite3').verbose();
+const jwt = require('jsonwebtoken');
+const { JWT_SECRET } = require('../../src/app');
 
-/**
- * Initialize an isolated in-memory SQLite database seeded with:
- * - User A (alice, role: user)
- * - User B (bob, role: user)
- * - Admin user (admin, role: admin)
- * - Order #101 belonging to User B
- * - Valid HS256 JWT tokens signed with a per-test random secret
- * - Forged JWT token signed with an untrusted secret for signature tests
- */
-export async function createSeededContext() {
-  const jwtSecret = crypto.randomBytes(32).toString('hex');
-  const attackerSecret = crypto.randomBytes(32).toString('hex');
-
-  const db = await createDatabase();
-  const seeded = seedDatabase(db, {
-    passwordA: 'AlicePass!2026',
-    passwordB: 'BobPass!2026',
-    passwordAdmin: 'AdminPass!2026',
+function run(db, sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.run(sql, params, function (err) {
+      if (err) return reject(err);
+      resolve({ lastID: this.lastID, changes: this.changes });
+    });
   });
+}
 
-  const signUser = (user) =>
-    jwt.sign(
-      { sub: user.id, id: user.id, username: user.username, role: user.role },
-      jwtSecret,
-      { algorithm: 'HS256', expiresIn: '1h' }
-    );
+async function createSeededDb() {
+  const db = new sqlite3.Database(':memory:');
 
-  const tokenA = signUser(seeded.userA);
-  const tokenB = signUser(seeded.userB);
-  const tokenAdmin = signUser(seeded.adminUser);
-
-  const forgedAdminToken = jwt.sign(
-    { sub: 999, id: 999, username: 'spoofed-admin', role: 'admin' },
-    attackerSecret,
-    { algorithm: 'HS256', expiresIn: '1h' }
+  await run(
+    db,
+    `CREATE TABLE users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT UNIQUE NOT NULL,
+      avatar TEXT,
+      role TEXT NOT NULL,
+      passwordHash TEXT NOT NULL,
+      internalNotes TEXT,
+      _internalFlag TEXT
+    )`
   );
 
-  // Build an unsigned alg:none token for signature verification testing
-  const noneHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
-  const nonePayload = Buffer.from(
-    JSON.stringify({ sub: 999, id: 999, username: 'unsigned-admin', role: 'admin' })
-  ).toString('base64url');
-  const unsignedToken = `${noneHeader}.${nonePayload}.`;
+  await run(
+    db,
+    `CREATE TABLE orders (
+      id TEXT PRIMARY KEY,
+      userId INTEGER NOT NULL,
+      items TEXT NOT NULL,
+      total REAL NOT NULL
+    )`
+  );
+
+  await run(
+    db,
+    `CREATE TABLE products (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      price REAL NOT NULL
+    )`
+  );
+
+  await run(
+    db,
+    `CREATE TABLE comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      userId INTEGER NOT NULL,
+      content TEXT NOT NULL
+    )`
+  );
+
+  // Tạo User A (user thường) và User B
+  const userA = await run(
+    db,
+    `INSERT INTO users (name, email, avatar, role, passwordHash, internalNotes, _internalFlag)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ['User A', 'usera@example.com', '/avatars/a.png', 'user', 'hash:old-password-123', 'vip-note', 'internal-1']
+  );
+
+  const userB = await run(
+    db,
+    `INSERT INTO users (name, email, avatar, role, passwordHash, internalNotes, _internalFlag)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ['User B', 'userb@example.com', '/avatars/b.png', 'user', 'hash:secret-b', 'note-b', 'internal-2']
+  );
+
+  // Tạo 1 đơn hàng thuộc User B
+  const userBOrderId = 'order-b-1001';
+  await run(
+    db,
+    `INSERT INTO orders (id, userId, items, total) VALUES (?, ?, ?, ?)`,
+    [userBOrderId, userB.lastID, JSON.stringify([{ sku: 'BOOK-1', qty: 1 }]), 49.99]
+  );
+
+  // Tạo sản phẩm mẫu
+  await run(db, `INSERT INTO products (name, price) VALUES (?, ?)`, ["O'Brien Handbook", 29.99]);
+
+  // Sinh JWT hợp lệ cho User A
+  const userAToken = jwt.sign(
+    { id: userA.lastID, email: 'usera@example.com', role: 'user' },
+    JWT_SECRET,
+    { expiresIn: '1h' }
+  );
 
   return {
     db,
-    jwtSecret,
-    ...seeded,
-    tokenA,
-    tokenB,
-    tokenAdmin,
-    forgedAdminToken,
-    unsignedToken,
-    allowedOrigins: ['http://localhost:3000', 'http://127.0.0.1:3000'],
+    userAId: userA.lastID,
+    userBId: userB.lastID,
+    userBOrderId,
+    userAToken,
+    close: () => new Promise((resolve) => db.close(() => resolve())),
   };
 }
+
+module.exports = { createSeededDb };
